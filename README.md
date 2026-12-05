@@ -66,6 +66,12 @@ The generated package is written to the ignored `dist/LapisChinese.apkg` path
 (pass another path as the first argument to change it). The build verifies the
 SHA-256 hash of the vendored OpenCC bundle before packaging it.
 
+The vendored bundle is a trimmed build of `opencc-js` that keeps only the
+Simplified to Traditional (Taiwan) dictionaries in both directions. To
+regenerate it from an unpacked `opencc-js` package, run
+`node scripts/build_opencc_bundle.mjs <opencc-js-package-dir> <vendor-output-dir>`
+and copy the printed SHA-256 into `scripts/build_apkg.py`.
+
 Every commit pushed to `main` runs the complete test suite and publishes a
 GitHub patch release with this APKG attached. Releases increment from `v1.0.0`
 as `v1.0.1`, `v1.0.2`, and so on; a commit that already carries a release tag is
@@ -78,8 +84,9 @@ of `main` is marked as the latest release. The policy lives in
 Parser tests use Node's built-in test runner. The browser-rendering tests use the
 pinned Playwright development dependency and need a browser: run
 `npx playwright install chromium` once, or have Chrome or Edge installed, which
-the tests fall back to. The Python tests build a temporary package themselves,
-so no prior build step is needed.
+the tests fall back to. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to use a
+specific Chromium binary instead. The Python tests build a temporary package
+themselves, so no prior build step is needed.
 
 ```powershell
 npm install
@@ -91,13 +98,16 @@ python -m unittest discover -s tests -p "test_*.py"
 `npm test` runs only the parser tests, and `npm run test:render` only the
 browser tests.
 
-The JavaScript suite covers diacritic and numbered Pinyin, compact segmentation,
-umlaut spellings, neutral-tone dots and bullets, spaced and compact Zhuyin,
+The JavaScript suite covers diacritic and numbered Pinyin, compact segmentation
+and its performance on long readings, umlaut spellings, below-letter annotations,
+neutral-tone dots and middle-dot separators, spaced and compact Zhuyin,
 parenthesized and separable-verb annotations, erhua syllables and detached `r`,
 pause punctuation in sayings, mismatch and ambiguity handling, reading offsets
 across markup, Simplified/Traditional conversion, sentence matching that tolerates
-OpenCC variant choices, persistent-page rendering, OpenCC loading and graceful
-converter failure, safe template data handling, and Click-card listener cleanup.
+OpenCC variant choices, persistent-page rendering, OpenCC preloading, loading and
+graceful converter failure, the theme, tone-coloring, script-variant and
+default-script settings, field relocation and the image lightbox, safe template
+data handling, and Click-card listener cleanup.
 The Python suite covers stable Anki model metadata, the field schema, template and
 media packaging, the absence of Japanese pitch-accent artifacts, the sample note,
 and release ordering.
@@ -105,9 +115,13 @@ and release ordering.
 ## Customization
 
 Font sizes, fonts, images, and layout options are CSS variables at the top of
-`src/styling.css`. The five Mandarin tone colors are the `--light-mode-tone-*` and
-`--dark-mode-tone-*` variables, which default to the Pleco palette. The behavioral
-layout variables are documented in
+`src/styling.css`; they can also be edited in Anki's **Cards… → Styling** editor.
+The `--theme` variable selects the palette: the default Lapis Chinese colors or
+one of the Catppuccin themes. In the default theme the five Mandarin tone colors
+are the `--light-mode-tone-*` and `--dark-mode-tone-*` variables, which use the
+Pleco palette. `--tone-coloring`, `--script-variants`, and `--default-script`
+switch tone coloring, the Simplified/Traditional counterpart row, and the glyph
+variant. All of these settings are documented in
 [`docs/user_settings.md`](docs/user_settings.md), which also has the full tone
 coloring reference.
 
@@ -131,9 +145,10 @@ The smaller Simplified/Traditional variant rows keep their subdued styling.
   compact Pinyin when it segments uniquely (`zhōngguó`).
 - Dot-below and minus-sign-below annotations on a vowel (`yị̄dìng`, `yī̠qǐ`) are
   preserved and colored by the written tone mark; no tone sandhi is applied.
-- A middle dot or bullet before a syllable marks neutral tone (`jù·zi`,
-  `jù ‧ zi`, `zhèng •er`) unless the syllable carries its own tone mark or
-  number.
+- A middle dot or bullet before an unmarked syllable marks neutral tone
+  (`jù·zi`, `jù ‧ zi`, `zhèng •er`). Before a syllable that carries its own
+  tone mark or number it is a plain separator, as in the name 哈利·波特
+  (`hā lì · bō tè`).
 - Separable-verb markers (`shēng ∥ huǒ`, `sheng1//huo3`) and anything in
   parentheses, such as erhua annotations (`pào（～儿）`, `huā (~r)`) or regional
   variants (`xuē (Tw: xiāo) jià`), are ignored.
@@ -175,5 +190,5 @@ itokatsu, and contributors. Lapis Chinese retains the upstream GPL-3.0 license;
 see [`LICENSE`](LICENSE). The Pleco tone-to-color mapping is documented in
 [Pleco's official manual](https://android.pleco.com/manual/240/dict.html#tone-colors).
 Simplified/Traditional conversion uses
-[`opencc-js` 1.4.1](https://github.com/nk2028/opencc-js), distributed under its
-MIT and third-party licenses in `vendor/opencc-js-1.4.1/`.
+[`opencc-js` 1.4.2](https://github.com/nk2028/opencc-js), distributed under its
+MIT and third-party licenses in `vendor/opencc-js-1.4.2/`.

@@ -1,7 +1,20 @@
 # User settings
 
-Edit these variables near the top of `src/styling.css`, then rebuild the APKG.
+Edit these variables near the top of `src/styling.css` (or directly in Anki's **Cards… → Styling** editor).
 Quoted values are required because the template reads them through JavaScript.
+
+## `theme`
+
+Selects the color palette for card surfaces, text, links, and tone colors.
+
+- `"default"` (default) — classic Lapis Chinese light/dark palette with Pleco tone colors
+- `"catppuccin"` — adaptive Catppuccin (**Latte** in light mode, **Mocha** in night mode)
+- `"catppuccin-latte"` — Catppuccin Latte (pastel light)
+- `"catppuccin-frappe"` — Catppuccin Frappé (subdued medium-dark; `"catppuccin-frappé"` also accepted)
+- `"catppuccin-macchiato"` — Catppuccin Macchiato (rich dark)
+- `"catppuccin-mocha"` — Catppuccin Mocha (deep dark)
+- `"catppuccin-frappe-auto"` — adaptive Catppuccin (**Latte** in light mode, **Frappé** in night mode)
+- `"catppuccin-macchiato-auto"` — adaptive Catppuccin (**Latte** in light mode, **Macchiato** in night mode)
 
 ## `main-picture-position`
 
@@ -49,6 +62,24 @@ Images are blurred when the note has an `NSFW`, `nsfw`, or `Nsfw` tag.
 - `"off"` (default)
 - `"on"` — draws separators between dictionary entries
 
+## `tone-coloring`
+
+- `"on"` (default) — colors vocabulary, reading syllables, and matching bold sentence words by tone
+- `"off"` — disables automatic tone coloring
+
+## `script-variants`
+
+- `"on"` (default) — displays the Simplified/Traditional counterpart row below the expression
+- `"off"` — hides the counterpart row
+
+## `default-script`
+
+Controls the language/glyph variant used for Chinese text on the front and back of cards.
+
+- `"auto"` (default) — detects Simplified (`zh-Hans`) or Traditional (`zh-Hant`) automatically
+- `"zh-Hans"` — forces Simplified glyphs
+- `"zh-Hant"` — forces Traditional glyphs
+
 ## `jitendex-format`
 
 Retained from upstream Lapis for compatible structured glossary data. Use `"full"`
@@ -73,8 +104,9 @@ sentence of a Simplified 举家 note is colored too. The bold word and the
 expression are each normalized to Simplified and to Traditional before
 comparing, so a sentence spelling that differs from OpenCC's preferred variant
 (`煉金術` where OpenCC produces `鍊金術`, `南回歸線` for `南迴歸線`) still
-matches. The cross-script match is applied once the OpenCC conversion data has
-loaded; before that, only an identical bold word is colored.
+matches. Both `<b>` and `<strong>` words are checked. The cross-script match is
+applied once the OpenCC conversion data has loaded; before that, only an
+identical bold word is colored.
 
 ### Reading formats
 
@@ -89,10 +121,15 @@ no setting or extra field is needed.
   letter, not begin a syllable.
 
 - **Neutral tone.** In Pinyin, a middle dot or bullet (`·`, `‧`, `・`, `•`, or
-  `∙`) before a syllable marks it as neutral tone, as in `jù·zi`, `jù · zi`,
-  `dōng·xi`, or `zhèng •er`. The dot is colored with its syllable, and a tone
-  mark or number on that syllable still takes precedence. In otherwise
-  tone-marked Pinyin, an unmarked syllable is neutral (`péngyou`).
+  `∙`) before an unmarked syllable marks it as neutral tone, as in `jù·zi`,
+  `jù · zi`, `dōng·xi`, or `zhèng •er`, and the dot is colored with that
+  syllable. In otherwise tone-marked Pinyin, an unmarked syllable is neutral
+  even without a dot (`péngyou`).
+- **Middle-dot separators.** A dot before a syllable that carries its own tone
+  mark or number is a plain separator and keeps its normal color, as in the
+  name 哈利·波特 (`hā lì · bō tè`) or `dōng·xī`. In Zhuyin a middle dot is
+  accepted as a separator only when the expression contains one too
+  (`ㄏㄚ ㄌㄧˋ ‧ ㄅㄛ ㄊㄜˋ` for 哈利‧波特).
 - **Zhuyin tones.** Zhuyin accepts `ˉ ˊ ˇ ˋ ˙`, with an omitted mark meaning
   first tone. Neutral `˙` can precede a syllable or follow it when unambiguous.
   Separate syllables with spaces when necessary (for example, `ㄇㄚ ˙ㄇㄚ`).
@@ -128,6 +165,8 @@ first alternative. A card stays uncolored when:
   A list whose syllable total happened to equal the character count would be
   colored as if it were one reading, which is why the slash remains a hard
   stop.
+- **Tone coloring is switched off.** With the `tone-coloring` setting on
+  `"off"`, nothing is colored.
 - **The syllable count does not match.** A reading must resolve to exactly
   one syllable per Han character, apart from an erhua 儿 covered by its
   syllable. Digits, Latin words, and Han characters inside the reading are
@@ -135,7 +174,9 @@ first alternative. A card stays uncolored when:
   `Taiwan pr. [bì]` outside parentheses is not colored.
 - **The reading is ambiguous.** Compact Pinyin that can be segmented more than
   one way, or a Zhuyin neutral dot that could attach to either neighboring
-  syllable, is rejected rather than guessed.
+  syllable, is rejected rather than guessed. A middle dot in the Zhuyin
+  reading of an expression that has no dot (`ㄇㄚ·ㄇㄚ` for 媽媽) may be a
+  misplaced neutral mark, which Zhuyin writes as `˙`, so it is rejected too.
 - **The reading is invalid or mixed.** Unknown syllables, a syllable with two
   tone marks or a conflicting mark and number, mixed Pinyin and Zhuyin, numeric
   Zhuyin tone notation, and non-Mandarin Bopomofo extensions are unsupported.
@@ -145,6 +186,8 @@ first alternative. A card stays uncolored when:
 `--pc-back-variant-font-size` and `--mobile-back-variant-font-size` control the
 smaller Simplified/Traditional counterpart shown below the expression.
 
-`--font-serif` is the Simplified Chinese serif stack. `--font-serif-hant` is the
-Traditional Chinese serif stack used when the primary expression or counterpart
-has `lang="zh-Hant"`.
+`--font-serif` is the Simplified Chinese serif stack and `--font-sans` is the
+Simplified Chinese sans-serif stack used for definitions and UI.
+`--font-serif-hant` and `--font-sans-hant` are the corresponding Traditional
+Chinese stacks used when the primary expression or counterpart has
+`lang="zh-Hant"`.
