@@ -143,9 +143,12 @@ no setting or extra field is needed.
   erhua sound change rather than the full syllable are accepted too: a dropped
   final `n` or `i` (`piàr` for 片儿, `wèr` for 味儿, `wár` for 玩儿), `i` or
   `ü` plus `e` (`jiēr`, `yúer`), and `ui` or `un` written as `uer` (`zhuēr`,
-  `gǔer`). A detached `r` syllable (`dian1 r5`, `diān r`) takes the previous
-  syllable's tone. A separately written `ér` still counts as its own syllable,
-  as in `nǚ ér` for 女儿.
+  `gǔer`). A detached `r`, `r5`, or `r0` takes the previous syllable's tone, so
+  `yī huì r`, `yīhuìr`, and `yi1hui4r5` all color 一会儿 as 1, 4, 4; it has to
+  line up with a 儿 or 兒. On a card teaching just the suffix 儿 or 兒 there is no
+  previous syllable, and `r`, `r5`, or `r0` is neutral. A separately written
+  `ér` still counts as its own syllable, as in `nǚ ér` for 女儿 or
+  `yīngér` for 婴儿.
 - **Pause punctuation.** Commas, semicolons, periods, and similar marks in a
   saying's reading (`ruò yào rén bù zhī，chú fēi jǐ mò wéi`) are treated as
   spaces and are not colored.

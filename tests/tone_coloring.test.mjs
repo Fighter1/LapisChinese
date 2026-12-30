@@ -136,6 +136,41 @@ test("maps only Han characters and ignores punctuation or Latin content", () => 
     assert.deepEqual(plain(toneSequenceForExpression("𠮷野家", "jí yě jiā")), [2, 3, 1]);
 });
 
+test("aligns erhua only with a following 儿 or 兒, preserving ordinary er and r initials", () => {
+    for (const reading of ["yī huì r", "yī huì r5", "yi1 hui4 r0", "yi1hui4r5",
+        "yī huìr", "yīhuìr", "yīhuì r", "YĪ HUÌ R", "yi1huir4", "yi1hui4r"]) {
+        for (const expression of ["一会儿", "一會兒！"]) {
+            assert.deepEqual(plain(toneSequenceForExpression(expression, reading)), [1, 4, 4], reading);
+        }
+    }
+    assert.deepEqual(plain(toneSequenceForExpression("花儿", "huār")), [1, 1]);
+    assert.deepEqual(plain(toneSequenceForExpression("好玩儿的", "hǎowánrde")), [3, 2, 2, 5]);
+    assert.deepEqual(plain(toneSequenceForExpression("玩儿玩儿", "wan2rwan2r")), [2, 2, 2, 2]);
+    assert.deepEqual(plain(toneSequenceForExpression("花人", "huārén")), [1, 2]);
+    assert.deepEqual(plain(toneSequenceForExpression("女兒", "nǚ ér")), [3, 2]);
+    assert.deepEqual(plain(toneSequenceForExpression("儿童", "értóng")), [2, 2]);
+    assert.deepEqual(plain(toneSequenceForExpression("儿子", "er2zi5")), [2, 5]);
+    assert.deepEqual(plain(toneSequenceForExpression("鹅儿", "e2r")), [2, 2]);
+    assert.equal(toneSequenceForExpression("鹅儿", "ér"), null);
+    assert.deepEqual(plain(toneSequenceForExpression("儿", "r")), [5]);
+    assert.deepEqual(plain(toneSequenceForExpression("兒", " R5 ")), [5]);
+    assert.deepEqual(plain(toneSequenceForExpression("儿", "r0")), [5]);
+    assert.deepEqual(plain(toneSequenceForExpression("儿", "ér")), [2]);
+    for (const [expression, reading] of [["花儿", "huā r1"], ["人", "r5"], ["中国", "zhōng r"],
+        ["儿", "r2"], ["儿子", "r zi3"],
+        ["花儿", "huā r3"], ["花儿", "huār3"], ["花儿儿", "huā r r"], ["花儿", "hua r"],
+        ["花儿", "huā ŕ"], ["花人", "huār"], ["一会儿", "yī huì"], ["花儿", "huār/huā"]]) {
+        assert.equal(toneSequenceForExpression(expression, reading), null, reading);
+    }
+    assert.equal(parsePinyinTones("r5"), null);
+    assert.equal(segmentCompactPinyin("huār", 2), null);
+});
+
+test("tone numbers also separate vowels when another chunk needs segmentation", () => {
+    assert.deepEqual(plain(toneSequenceForExpression("西安人民", "xi1an1rénmín")), [1, 1, 2, 2]);
+    assert.equal(toneSequenceForExpression("西安人民", "xīānrénmín"), null);
+});
+
 test("fails closed for ambiguous or unsafe input", () => {
     assert.equal(parsePinyinTones("zhong guo"), null);
     assert.equal(parsePinyinTones("cháng / zhǎng"), null);
@@ -344,7 +379,6 @@ test("colors a following 儿 with the tone of its erhua syllable", () => {
     const detached = parseReading("dian1 r5", 2);
     assert.deepEqual(Array.from(detached, value => value.text), ["dian1", "r5"]);
     assert.deepEqual(Array.from(detached, value => value.tone), [1, 1]);
-    assert.equal(toneSequenceForExpression("儿", "r"), null);
     assert.equal(toneSequenceForExpression("儿颠", "r diān"), null);
     assert.equal(toneSequenceForExpression("颠儿", "diān r2"), null);
 
@@ -354,6 +388,23 @@ test("colors a following 儿 with the tone of its erhua syllable", () => {
     assert.deepEqual(plain(toneSequenceForExpression("女儿", "nǚ ér")), [3, 2]);
     assert.deepEqual(plain(toneSequenceForExpression("儿子", "ér zi")), [2, 5]);
     assert.deepEqual(plain(toneSequenceForExpression("花", "huār")), [1]);
+
+    // A tone-marked ér needs no apostrophe when it lines up with 儿, and the
+    // consonant before it stays with its own syllable.
+    assert.deepEqual(plain(toneSequenceForExpression("婴儿", "yīngér")), [1, 2]);
+    assert.deepEqual(plain(toneSequenceForExpression("女儿", "nǚér")), [3, 2]);
+    assert.deepEqual(
+        Array.from(parseReading("yīngér", 2, ["婴", "儿"]), value => value.text),
+        ["yīng", "ér"],
+    );
+    assert.deepEqual(plain(toneSequenceForExpression("花今儿", "huājīnr")), [1, 1, 1]);
+    assert.equal(toneSequenceForExpression("中国", "zhōng r"), null);
+
+    // Erhua with no 儿 in the expression, and sound-change spellings inside
+    // a longer compact reading.
+    assert.deepEqual(plain(toneSequenceForExpression("一点", "yìdiǎnr")), [4, 3]);
+    assert.deepEqual(plain(toneSequenceForExpression("一点儿", "yìdiǎnr")), [4, 3, 3]);
+    assert.deepEqual(plain(toneSequenceForExpression("片儿汤话", "piàrtānghuà")), [4, 4, 1, 4]);
 
     // Only 儿/兒 can be absorbed, only after an erhua syllable, and the
     // reading still has to account for every other character.

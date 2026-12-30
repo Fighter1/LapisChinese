@@ -463,25 +463,31 @@
         return VALID_PINYIN_BASES.has(base) || isErhuaBase(base);
     }
 
+    function isErCharacter(character) {
+        return character === "儿" || character === "兒";
+    }
+
     // CC-CEDICT writes erhua as a separate r syllable (dian1 r5, diān r).
     // It is not a syllable of its own: it belongs to the syllable before it
-    // and takes that syllable's tone.
-    function isDetachedErhua(parsed, index) {
+    // and takes that syllable's tone. When the expression is known, the r has
+    // to line up with a 儿 or 兒.
+    function isDetachedErhua(parsed, index, han = null) {
         const value = parsed[index];
         const previous = parsed[index - 1];
         return value.base === "r"
             && index > 0
             && (value.tone === null || value.tone === 5)
             && previous.base !== "r"
-            && isValidPinyinBase(previous.base);
+            && isValidPinyinBase(previous.base)
+            && (!han || isErCharacter(han[index]));
     }
 
-    function tonesForSyllables(syllables) {
+    function tonesForSyllables(syllables, han = null) {
         if (!syllables) return null;
 
         const parsed = syllables.map(parsePinyinSyllable);
         if (parsed.some(value => value === null)) return null;
-        const detachedErhua = parsed.map((value, index) => isDetachedErhua(parsed, index));
+        const detachedErhua = parsed.map((value, index) => isDetachedErhua(parsed, index, han));
         if (parsed.some((value, index) => !detachedErhua[index] && !isValidPinyinBase(value.base))) return null;
         if (!parsed.some((value, index) => value.explicit && !detachedErhua[index])) return null;
 
@@ -490,7 +496,7 @@
         return tones.map((tone, index) => detachedErhua[index] ? tones[index - 1] : tone);
     }
 
-    function segmentCompactPinyin(reading, expectedSyllableCount) {
+    function segmentPinyinEntries(reading, expectedSyllableCount, han = null) {
         if (!Number.isInteger(expectedSyllableCount) || expectedSyllableCount < 1) return null;
 
         const chunks = splitPinyinChunks(reading);
@@ -500,7 +506,7 @@
         const charactersByChunk = chunks.map(chunk => Array.from(chunk.normalize("NFC")));
         const preserveChunk = chunks.map(chunk => {
             const parsed = parsePinyinSyllable(chunk);
-            return Boolean(parsed && isValidPinyinBase(parsed.base));
+            return Boolean(parsed && VALID_PINYIN_BASES.has(parsed.base));
         });
         const remainingCharsFromChunk = new Array(charactersByChunk.length + 1).fill(0);
         for (let i = charactersByChunk.length - 1; i >= 0; i -= 1) {
@@ -520,15 +526,16 @@
         }
 
         const memo = new Map();
+        const isEr = index => isErCharacter(han?.[index]);
 
-        function walk(chunkIndex, characterIndex, syllablesRemaining) {
+        function walk(chunkIndex, characterIndex, syllablesRemaining, canSuffix = false, afterTone = false) {
             if (chunkIndex === charactersByChunk.length) {
                 return syllablesRemaining === 0 ? [[]] : [];
             }
 
             const characters = charactersByChunk[chunkIndex];
             if (characterIndex === characters.length) {
-                return walk(chunkIndex + 1, 0, syllablesRemaining);
+                return walk(chunkIndex + 1, 0, syllablesRemaining, canSuffix, afterTone);
             }
 
             const nonemptyChunksRemaining = charactersByChunk.length - chunkIndex;
@@ -539,10 +546,11 @@
                 return [];
             }
 
-            const key = `${chunkIndex}:${characterIndex}:${syllablesRemaining}`;
+            const key = `${chunkIndex}:${characterIndex}:${syllablesRemaining}:${canSuffix}:${afterTone}`;
             if (memo.has(key)) return memo.get(key);
 
             const solutions = [];
+            const hanIndex = expectedSyllableCount - syllablesRemaining;
             const preserveExplicitSyllable = characterIndex === 0 && preserveChunk[chunkIndex];
             const startEnd = preserveExplicitSyllable ? characters.length : characterIndex + 1;
             const maxEnd = preserveExplicitSyllable
@@ -554,17 +562,36 @@
                 if (!entry) continue;
                 const {candidate, parsed} = entry;
                 // Within a joined Pinyin chunk, non-initial syllables beginning
-                // with a, o, or e require an explicit separator. Chunk starts
-                // already represent whitespace, apostrophes, or hyphens.
-                if (characterIndex > 0 && /^[aoe]/u.test(parsed.base)) continue;
-                // An erhua -r suffix is accepted only at the end of a chunk
-                // (yíhuìr). Allowing it mid-chunk could turn huār into the
-                // incorrect two-syllable split hu + ār.
-                if (!VALID_PINYIN_BASES.has(parsed.base)
-                    && !(end === characters.length && isValidPinyinBase(parsed.base))) continue;
+                // with a, o, or e require a separator or a preceding tone digit.
+                // An ér that lines up with 儿 also needs none after a syllable
+                // that already has its tone (yīngér). In huér it is not ér but
+                // the end of a single erhua syllable.
+                const writtenEr = afterTone && parsed.base === "er" && parsed.tone === 2 && isEr(hanIndex);
+                if (characterIndex > 0 && /^[aoe]/u.test(parsed.base) && !writtenEr
+                    && !/[0-5]/u.test(characters[characterIndex - 1])) continue;
 
-                for (const tail of walk(chunkIndex, end, syllablesRemaining - 1)) {
-                    solutions.push([candidate, ...tail]);
+                const suffix = canSuffix && isEr(hanIndex) && /^·?[rR][05]?$/u.test(candidate);
+                const erhua = !suffix && isErhuaBase(parsed.base);
+                // In huar1 the digit belongs to hua, and piàr has no standard
+                // syllable left once its r is removed. Keep such a syllable
+                // intact while accounting for both 花 and 儿 in the alignment.
+                // Any other erhua splits into its syllable and an r suffix.
+                const fused = erhua && isEr(hanIndex + 1) && (/[rR][1-4]$/u.test(candidate)
+                    || !VALID_PINYIN_BASES.has(parsed.base.slice(0, -1)));
+                // Without a 儿 to cover (一点 yìdiǎnr), an erhua syllable is
+                // accepted only at the end of a chunk. Allowing it mid-chunk
+                // could turn huār into the incorrect two-syllable split hu + ār.
+                const unwritten = erhua && end === characters.length
+                    && !isEr(hanIndex) && !isEr(hanIndex + 1);
+                if (!suffix && !fused && !unwritten && !VALID_PINYIN_BASES.has(parsed.base)) continue;
+
+                const remaining = syllablesRemaining - (fused ? 2 : 1);
+                // Never split the letters of er. A tone digit (e2r) or separator
+                // (é r) makes the suffix boundary explicit.
+                const joinsEr = parsed.base === "e" && end < characters.length && !/[0-5]$/u.test(candidate);
+                const nextCanSuffix = !suffix && !fused && !joinsEr;
+                for (const tail of walk(chunkIndex, end, remaining, nextCanSuffix, parsed.explicit)) {
+                    solutions.push([{candidate, parsed, suffix, fused}, ...tail]);
                     if (solutions.length === 2) {
                         memo.set(key, solutions);
                         return solutions;
@@ -578,6 +605,10 @@
 
         const solutions = walk(0, 0, expectedSyllableCount);
         return solutions.length === 1 ? solutions[0] : null;
+    }
+
+    function segmentCompactPinyin(reading, expectedSyllableCount) {
+        return segmentPinyinEntries(reading, expectedSyllableCount)?.map(entry => entry.candidate) ?? null;
     }
 
     // Ranges use UTF-16 offsets into the untouched field text, like DOM text nodes.
@@ -623,20 +654,21 @@
     // A dot before a syllable that carries its own tone is a plain separator,
     // as in the name 哈利·波特 (hā lì · bō tè). Only an unmarked or explicitly
     // neutral syllable keeps the dot, so it is colored with that syllable.
-    function detachSeparatorDots(syllables) {
-        if (!syllables) return null;
-        return syllables.map(syllable => {
-            if (!syllable.startsWith(NEUTRAL_TONE_DOT)) return syllable;
-            const undotted = syllable.slice(NEUTRAL_TONE_DOT.length);
-            const tone = parsePinyinSyllable(undotted)?.tone ?? null;
-            return tone !== null && tone !== 5 ? undotted : syllable;
-        });
+    function detachSeparatorDot(syllable) {
+        if (!syllable.startsWith(NEUTRAL_TONE_DOT)) return syllable;
+        const undotted = syllable.slice(NEUTRAL_TONE_DOT.length);
+        const tone = parsePinyinSyllable(undotted)?.tone ?? null;
+        return tone !== null && tone !== 5 ? undotted : syllable;
     }
 
-    function parsePinyinReading(rawReading, expectedSyllableCount = null) {
+    function parsePinyinReading(rawReading, expectedSyllableCount = null, han = null) {
         const reading = maskReadingAnnotations(rawReading);
-        const directSyllables = detachSeparatorDots(splitPinyinSyllables(reading));
-        const directTones = tonesForSyllables(directSyllables);
+        // A flashcard may teach just the suffix itself (儿 / 兒), without a host.
+        if (han?.length === 1 && isErCharacter(han[0]) && /^[rR][05]?$/u.test(reading.trim())) {
+            return readingSyllableRanges(reading, [reading.trim()], [5]);
+        }
+        const directSyllables = splitPinyinSyllables(reading)?.map(detachSeparatorDot) ?? null;
+        const directTones = tonesForSyllables(directSyllables, han);
         if (directTones && (
             expectedSyllableCount === null || directTones.length === expectedSyllableCount
         )) {
@@ -644,8 +676,19 @@
         }
 
         if (expectedSyllableCount === null) return null;
-        const syllables = detachSeparatorDots(segmentCompactPinyin(reading, expectedSyllableCount));
-        return readingSyllableRanges(reading, syllables, tonesForSyllables(syllables));
+        const entries = segmentPinyinEntries(reading, expectedSyllableCount, han);
+        if (!entries?.some(entry => entry.parsed.explicit && !entry.suffix)) return null;
+        const tones = [];
+        for (const entry of entries) {
+            tones.push(entry.suffix ? tones[tones.length - 1] : entry.parsed.tone ?? 5);
+        }
+        const ranges = readingSyllableRanges(reading,
+            entries.map(entry => detachSeparatorDot(entry.candidate)), tones);
+        if (!ranges) return null;
+        entries.forEach((entry, i) => {
+            if (entry.fused) ranges[i].fused = true;
+        });
+        return ranges;
     }
 
     function parsePinyinTones(reading, expectedSyllableCount = null) {
@@ -728,11 +771,11 @@
         return solutions.length === 1 ? solutions[0] : null;
     }
 
-    function parseReading(reading, expectedSyllableCount) {
+    function parseReading(reading, expectedSyllableCount, han = null) {
         if (!Number.isInteger(expectedSyllableCount) || expectedSyllableCount < 1) return null;
         return /\p{Script=Bopomofo}/u.test(reading)
             ? parseZhuyinReading(reading, expectedSyllableCount)
-            : parsePinyinReading(reading, expectedSyllableCount);
+            : parsePinyinReading(reading, expectedSyllableCount, han);
     }
 
     function isHanCharacter(character) {
@@ -743,68 +786,30 @@
         return Array.from(value).filter(isHanCharacter);
     }
 
-    // Erhua written into the syllable (jīnr, huār, yíhuìr) covers two
-    // characters: the syllable's own and the 儿/兒 that follows it. The
-    // suffix character takes the syllable's tone, as Pleco colors it.
-    var ERHUA_CHARACTERS = new Set(["儿", "兒"]);
-
-    function isErhuaSyllable(text) {
-        const parsed = parsePinyinSyllable(text);
-        return Boolean(parsed) && isErhuaBase(parsed.base);
-    }
-
-    // Map syllables onto expression characters one to one, letting an erhua
-    // syllable also claim a following 儿/兒 when there are more characters
-    // than syllables left. Returns one tone per character, or null.
-    function alignSyllablesToCharacters(syllables, characters) {
-        const tones = [];
-        let index = 0;
-        for (let position = 0; position < syllables.length; position += 1) {
-            if (index >= characters.length) return null;
-            const syllable = syllables[position];
-            tones.push(syllable.tone);
-            index += 1;
-
-            const charactersLeft = characters.length - index;
-            const syllablesLeft = syllables.length - position - 1;
-            if (charactersLeft > syllablesLeft
-                && ERHUA_CHARACTERS.has(characters[index])
-                && isErhuaSyllable(syllable.text)) {
-                tones.push(syllable.tone);
-                index += 1;
-            }
-        }
-        return index === characters.length ? tones : null;
-    }
-
-    // Parse the reading against the expression's characters. The exact
-    // one-syllable-per-character reading is tried first; if it fails, each
-    // 儿/兒 that follows another character may instead be absorbed by an
-    // erhua syllable, so a reading with fewer syllables can still align.
-    function parseReadingForCharacters(reading, characters, expression = characters.join("")) {
-        if (characters.length === 0) return null;
+    function expressionReading(expression, reading) {
+        const han = hanCharacters(expression);
+        if (!han.length) return null;
         // A middle dot in a Zhuyin reading is a separator only when the
         // expression has one too (哈利‧波特). Otherwise it may be a misplaced
         // neutral-tone mark, which Zhuyin writes as ˙, so fail closed.
         if (/\p{Script=Bopomofo}/u.test(reading)
             && MIDDLE_DOT.test(maskReadingAnnotations(reading))
             && !MIDDLE_DOT.test(expression)) return null;
-        const absorbable = characters.filter((character, index) => index > 0 && ERHUA_CHARACTERS.has(character)).length;
-        for (let absorbed = 0; absorbed <= absorbable; absorbed += 1) {
-            const syllables = parseReading(reading, characters.length - absorbed);
-            if (!syllables) continue;
-            const tones = alignSyllablesToCharacters(syllables, characters);
-            if (tones) return {syllables, tones};
-        }
-        return null;
+        const syllables = parseReading(reading, han.length, han);
+        if (!syllables) return null;
+        // A fused erhua syllable (piàr, huar1) also covers the 儿/兒 after its
+        // own character, which takes the syllable's tone.
+        const tones = syllables.flatMap(syllable => syllable.fused ? [syllable.tone, syllable.tone] : [syllable.tone]);
+        return tones.length === han.length ? {syllables, tones} : null;
     }
 
     function toneSequenceForExpression(expression, reading) {
-        return parseReadingForCharacters(reading, hanCharacters(expression), expression)?.tones ?? null;
+        return expressionReading(expression, reading)?.tones ?? null;
     }
 
-    function hanText(value) {
-        return hanCharacters(value).join("");
+    function expressionKey(value) {
+        // Ignore punctuation, but keep B站 distinct from A站 and 第1个 from 第2个.
+        return value.replace(/[^\p{Letter}\p{Number}\p{Script=Han}]/gu, "");
     }
 
     function applyToneSequence(element, tones) {
@@ -852,46 +857,60 @@
     // (南迴歸線 where the sentence has 南回歸線, 鍊金術 for 煉金術), so instead
     // of requiring the bold word to equal a generated form, both sides are
     // normalized to each script and compared: 迴 and 回 collapse to the same
-    // Simplified text. Without OpenCC only an identical word matches.
+    // Simplified text. Without OpenCC only the expression itself and the
+    // variants already rendered on the card match.
     function availableOpenCCForTones() {
         return typeof availableOpenCC === "function" ? availableOpenCC() : null;
     }
 
-    function expressionMatcher(expressionHan, openCC = availableOpenCCForTones()) {
-        const identical = han => han === expressionHan;
-        if (!openCC) return identical;
+    function expressionMatcher(expression, openCC = availableOpenCCForTones()) {
+        const expressionText = expressionKey(expression);
+        const known = new Set([expressionText]);
+        for (const variant of document.querySelectorAll(".script-variant-text")) {
+            known.add(expressionKey(variant.textContent));
+        }
+        const isKnown = value => known.has(expressionKey(value));
+        if (!openCC) return isKnown;
 
         let converters;
         try {
             converters = expressionVariantConverters(openCC);
         } catch (error) {
             console.warn("Lapis Chinese could not convert the expression for tone matching.", error);
-            return identical;
+            return isKnown;
         }
 
-        const normalize = han => {
+        const normalize = value => {
             try {
-                return [hanText(converters.toSimplified(han)), hanText(converters.toTraditional(han))];
+                return [converters.toSimplified(value), converters.toTraditional(value)];
             } catch (error) {
                 console.warn("Lapis Chinese could not convert a sentence word for tone matching.", error);
                 return [];
             }
         };
-        const expressionScripts = normalize(expressionHan);
-        return han => identical(han)
-            || normalize(han).some((form, script) => form === expressionScripts[script]);
+        const expressionScripts = normalize(expressionText);
+        return value => isKnown(value)
+            || normalize(expressionKey(value)).some((form, script) => form === expressionScripts[script]);
     }
 
-    function applyReadingToneColors(element, syllables) {
-        if (element.dataset.toneColored === "true") return false;
-        const showText = document.defaultView?.NodeFilter?.SHOW_TEXT ?? 4;
-        const walker = document.createTreeWalker(element, showText);
+    function readingContent(element) {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
         const textNodes = [];
-        while (walker.nextNode()) textNodes.push(walker.currentNode);
+        let text = "";
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (node.nodeName === "BR") text += "\n";
+            if (node.nodeType !== 3) continue;
+            textNodes.push({textNode: node, offset: text.length});
+            text += node.nodeValue;
+        }
+        return {text, textNodes};
+    }
 
-        let offset = 0;
+    function applyReadingToneColors(element, syllables, textNodes) {
+        if (element.dataset.toneColored === "true") return false;
         let syllableIndex = 0;
-        for (const textNode of textNodes) {
+        for (const {textNode, offset} of textNodes) {
             const text = textNode.nodeValue;
             const nodeEnd = offset + text.length;
             const fragment = document.createDocumentFragment();
@@ -913,7 +932,6 @@
                 position = end;
             }
             textNode.parentNode.replaceChild(fragment, textNode);
-            offset = nodeEnd;
         }
         element.dataset.toneColored = "true";
         return true;
@@ -924,23 +942,24 @@
         const reading = document.querySelector(".reading");
         if (!vocab || !reading) return false;
 
-        const expressionHan = hanText(vocab.textContent);
-        const parsed = parseReadingForCharacters(reading.textContent, hanCharacters(vocab.textContent), vocab.textContent);
+        const content = readingContent(reading);
+        const parsed = expressionReading(vocab.textContent, content.text);
         if (!parsed) return false;
         const {syllables, tones} = parsed;
 
-        const matchesExpression = expressionMatcher(expressionHan, openCC);
+        const matchesExpression = expressionMatcher(vocab.textContent, openCC);
         let applied = applyToneSequence(vocab, tones);
-        applied = applyReadingToneColors(reading, syllables) || applied;
+        applied = applyReadingToneColors(reading, syllables, content.textNodes) || applied;
         for (const target of document.querySelectorAll(".sentence b, .sentence strong, .sentence-alt b, .sentence-alt strong")) {
-            if (!matchesExpression(hanText(target.textContent))) continue;
+            if (target.closest('[data-tone-colored="true"]')) continue;
+            if (!matchesExpression(target.textContent)) continue;
             applied = applyToneSequence(target, tones) || applied;
         }
         return applied;
     }
     // </tone-coloring>
 
-    // Seperate Tags by space, and show them in their own boxes
+    // Separate tags by space and show them in their own boxes.
     function splitTags() {
         const tagsContainer = document.querySelector(".tags-container");
         if (!tagsContainer) return;
@@ -958,66 +977,25 @@
         tagsContainer.replaceChildren(content);
     }
 
-    // Returns the dictionary content, without the dictionary name.
-    function getDictionaryContent(dictionarySelector) {
-        const dictionary = document.querySelector(dictionarySelector);
-        if (!dictionary) return null;
-        const contentInSpan = dictionary.querySelector(":scope > span");
-        if (contentInSpan) return contentInSpan;
-
-        const hasDictName = dictionary.querySelector(":scope > i");
-        if (!hasDictName) return dictionary;
-
-        const dictionaryCopy = dictionary.cloneNode(true);
-        const dictName = dictionaryCopy.querySelector(":scope > i");
-        dictName.remove();
-        return dictionaryCopy;
-    }
-
-    function isPrimaryEqualToGloss() {
-        const isJPMNConverted = document.querySelector(".definition li[data-details]");
-        if (isJPMNConverted) return false;
-        // single dict formatting
-        const isSingleDict = !document.querySelector("#glossaries > div > ol");
-        if (isSingleDict) {
-            const primaryDictName = document.querySelector("#primary > div > i");
-            const glossariesDictName = document.querySelector("#glossaries > div > i");
-            // Compare dicts names if present
-            if (primaryDictName && glossariesDictName) {
-                return primaryDictName.textContent === glossariesDictName.textContent;
-            }
-            // Compare content otherwise
-            const primaryDict = getDictionaryContent("#primary > div");
-            const glossariesDict = getDictionaryContent("#glossaries > div");
-            if (!primaryDict || !glossariesDict) return false;
-            if (primaryDict.textContent.trim() !== glossariesDict.textContent.trim()) return false;
-            return primaryDict.innerHTML.trim() === glossariesDict.innerHTML.trim();
-        }
-
-        // multiple dicts
-        const primaryDicts = document.querySelectorAll("#primary li[data-dictionary]");
-        const glossariesDicts = document.querySelectorAll("#glossaries li[data-dictionary]");
-        return primaryDicts.length === glossariesDicts.length;
-    }
-
-    // Removes Unnecessary definitions
     function cleanUpDefinitions() {
-        const selection = document.getElementById("selection");
-        let primary = document.getElementById("primary");
-        let glossaries = document.getElementById("glossaries");
-        if (selection && selection.textContent === "") {
-            selection.remove();
+        const primary = document.getElementById("primary");
+        const glossaries = document.getElementById("glossaries");
+        if (primary && glossaries && !document.querySelector(".definition li[data-details]")) {
+            // Equal entry counts or dictionary names do not imply equal definitions.
+            if (primary.innerHTML.trim() === glossaries.innerHTML.trim()) {
+                glossaries.remove();
+            } else {
+                const entries = new Set(Array.from(primary.querySelectorAll("li[data-dictionary]"),
+                    entry => entry.outerHTML));
+                for (const entry of glossaries.querySelectorAll("li[data-dictionary]")) {
+                    if (entries.has(entry.outerHTML)) entry.remove();
+                }
+            }
         }
-        if (primary && primary.textContent === "") {
-            primary.remove();
-            primary = null;
-        }
-        if (glossaries && glossaries.textContent === "") {
-            glossaries.remove();
-            glossaries = null;
-        }
-        else if (primary && glossaries && isPrimaryEqualToGloss()) {
-            glossaries.remove();
+        for (const field of document.querySelectorAll(".main-def > .definition > div")) {
+            if (!field.textContent.trim() && !field.querySelector("img, svg, audio, video, iframe, .replay-button")) {
+                field.remove();
+            }
         }
     }
 
@@ -1063,23 +1041,21 @@
         // Show the first definition and ensure the index display, if relevant, is visible on initial load
         updateDefDisplay();
 
-        // Since <head> doesn't change through review sessions
-        // Adding and checking for this class ensure each card doesn't add its own listener
-        if (document.head.classList.contains("has-listener")) return;
-        document.addEventListener("keydown", (e) => {
-            if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+        if (document.querySelectorAll(".main-def > .definition > div").length <= 1) return;
+        const state = lapisChineseState();
+        state.definitionKeyHandler = (event) => {
+            if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
             if (document.querySelector(".modal-bg.active")) return;
-            if (e.key === "ArrowLeft") changeIndex(-1);
-            else if (e.key === "ArrowRight") changeIndex(1);
-        });
-
-        document.head.classList.add("has-listener");
+            if (event.key === "ArrowLeft") changeIndex(-1);
+            else if (event.key === "ArrowRight") changeIndex(1);
+        };
+        document.addEventListener("keydown", state.definitionKeyHandler);
     }
 
     // Image lightbox with fade transition similar to JPMN
     function clickImages() {
         const modalBg = document.querySelector(".modal-bg");
-        const imgPopup = document.querySelector(".img-popup");
+        const imgPopup = modalBg?.querySelector(".img-popup");
         if (!modalBg || !imgPopup) return;
 
         let images = Array.from(document.querySelectorAll(".image img, .image-alt img, .def-image img"));
@@ -1109,7 +1085,6 @@
             if (closeTimer !== null) clearTimeout(closeTimer);
             closeTimer = setTimeout(() => {
                 closeTimer = null;
-                document.body.classList.remove("img-popup");
                 imgPopup.replaceChildren();
             }, 300);
         };
@@ -1141,7 +1116,6 @@
 
                 imgPopupContainer.appendChild(imgPopupImg);
                 imgPopup.replaceChildren(imgPopupContainer);
-                document.body.classList.add("img-popup");
 
                 requestAnimationFrame(() => {
                     modalBg.classList.add("active");
@@ -1243,33 +1217,6 @@
         state.dhResizeObserver.observe(dhVocab);
     }
 
-    // Removes dictionaries already shown in MainDefinition from the Glossary field
-    function hideCorrectDefinition() {
-        const glossaries = document.getElementById("glossaries");
-        if (!glossaries) return;
-
-        const primaryDictNames = new Set(
-            Array.from(
-                document.querySelectorAll("#primary li[data-dictionary]"),
-                dict => dict.dataset.dictionary,
-            ),
-        );
-        if (primaryDictNames.size === 0) return;
-
-        let removedAny = false;
-        for (const dict of glossaries.querySelectorAll("li[data-dictionary]")) {
-            if (primaryDictNames.has(dict.dataset.dictionary)) {
-                dict.remove();
-                removedAny = true;
-            }
-        }
-
-        if (removedAny && glossaries.querySelectorAll("li[data-dictionary]").length === 0 && glossaries.textContent.trim() === "") {
-            glossaries.remove();
-            updateDefDisplay();
-        }
-    }
-
     // Fixes list numbering when using multiple primary dicts
     function movePrimaryDicts() {
         const primaryDicts = document.querySelectorAll("#primary li[data-dictionary]");
@@ -1300,7 +1247,7 @@
         const settings = {};
         for (const opt of options) {
             const key = opt.slice(2);
-            let value = styles.getPropertyValue(opt).replace(/^['"]|['"]$/g, "").trim().toLowerCase();
+            let value = styles.getPropertyValue(opt).trim().replace(/^['"]|['"]$/g, "").trim().toLowerCase();
             if (key === "theme") {
                 value = (value || "default").normalize("NFD").replace(/\p{Mark}/gu, "");
                 document.documentElement.dataset.theme = value;
@@ -1351,6 +1298,10 @@
     // Initialize all functions!!!
     function initialize() {
         const state = lapisChineseState();
+        if (state.definitionKeyHandler) {
+            document.removeEventListener("keydown", state.definitionKeyHandler);
+            state.definitionKeyHandler = null;
+        }
         if (state.clickKeyHandler) {
             document.removeEventListener("keydown", state.clickKeyHandler);
             state.clickKeyHandler = null;
@@ -1378,7 +1329,11 @@
 
         addAudioButtons(settings);
         splitTags();
-        if (showVariants || !forcedLanguage) {
+        // Even with variant rows hidden, a sentence may use the other script.
+        const matchVariants = enableToneColoring && lapis?.querySelector(
+            ":is(.sentence, .sentence-alt) :is(b, strong)"
+        );
+        if (showVariants || !forcedLanguage || matchVariants) {
             renderExpressionVariantsWhenReady(
                 lapis,
                 (rendered) => {
@@ -1390,7 +1345,6 @@
         }
         if (enableToneColoring) applyToneColors();
         setUpDefToggle();
-        hideCorrectDefinition();
         movePrimaryDicts();
         formatFrequencyList();
         clickImages();

@@ -79,6 +79,10 @@ reused, a commit older than an existing tag is refused, and only the current hea
 of `main` is marked as the latest release. The policy lives in
 `scripts/release_policy.py` and is exercised by `tests/test_release_policy.py`.
 
+To identify a packaged note type, open **Cards…** in Anki and check the first
+line of either template. Release builds include the tag and short commit SHA.
+Local builds show a fingerprint of the front, back, and styling at build time.
+
 ## Tests
 
 Parser tests use Node's built-in test runner. The browser-rendering tests use the
@@ -142,7 +146,7 @@ The smaller Simplified/Traditional variant rows keep their subdued styling.
 ### Accepted reading formats
 
 - Spaced Pinyin with tone marks or numbers (`zhōng guó`, `zhong1 guo2`), and
-  compact Pinyin when it segments uniquely (`zhōngguó`).
+  compact Pinyin when it segments uniquely (`zhōngguó`, `xi1an1`).
 - Dot-below and minus-sign-below annotations on a vowel (`yị̄dìng`, `yī̠qǐ`) are
   preserved and colored by the written tone mark; no tone sandhi is applied.
 - A middle dot or bullet before an unmarked syllable marks neutral tone
@@ -155,7 +159,8 @@ The smaller Simplified/Traditional variant rows keep their subdued styling.
 - An erhua syllable written with its `r` (`jīnr gè` for 今儿个, `huār` for 花儿)
   also covers the following 儿 or 兒, which takes the same tone color.
   Spellings of the erhua sound change (`piàr`, `wèr`) and a detached `r`
-  (`dian1 r5`) are accepted.
+  (`dian1 r5`, `yī huì r`) are accepted. On a card teaching just the suffix 儿
+  or 兒, a reading of `r`, `r5`, or `r0` is neutral tone.
 - Pause punctuation in a saying's reading (`shì bù guān jǐ, gāo gāo guà qǐ`) is
   treated as a space.
 - Zhuyin: an unmarked syllable is first tone; a neutral tone uses `˙` before
